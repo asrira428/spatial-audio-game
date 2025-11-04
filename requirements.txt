@@ -2,4 +2,5 @@ PyOpenAL>=0.7.11
 soundfile>=0.12.0
 pygame>=2.5.0
 numpy>=1.24.0
+sounddevice>=0.4.6
 

@@ -8,6 +8,12 @@ from typing import Optional, List, Dict
 import numpy as np
 import math
 
+try:
+    import sounddevice as sd
+    SOUNDDEVICE_AVAILABLE = True
+except ImportError:
+    SOUNDDEVICE_AVAILABLE = False
+
 
 class UI:
     """Handles on-screen UI rendering."""
@@ -22,11 +28,51 @@ class UI:
         self.dropdown_open: bool = False
         self.speaker_names: List[str] = []
         
+        # Audio device selection
+        self.audio_device_dropdown_open: bool = False
+        self.selected_audio_device_idx: int = 0
+        self.audio_devices: List[Dict] = []
+        self._load_audio_devices()
+        
         if not headless:
             self.screen = pygame.display.set_mode((width, height))
             pygame.display.set_caption("Walk the Mix (OpenAL)")
             self.font = pygame.font.SysFont("Menlo", 16)
             self.font_small = pygame.font.SysFont("Menlo", 12)
+    
+    def _load_audio_devices(self) -> None:
+        """Load available audio output devices."""
+        self.audio_devices = []
+        if SOUNDDEVICE_AVAILABLE:
+            try:
+                devices = sd.query_devices()
+                for i, device in enumerate(devices):
+                    if device['max_output_channels'] > 0:
+                        self.audio_devices.append({
+                            'index': i,
+                            'name': device['name'],
+                            'hostapi': device['hostapi']
+                        })
+                # Set default to current default device
+                if self.audio_devices:
+                    default_idx = sd.default.device[1] if sd.default.device[1] is not None else 0
+                    for i, dev in enumerate(self.audio_devices):
+                        if dev['index'] == default_idx:
+                            self.selected_audio_device_idx = i
+                            break
+            except Exception as e:
+                print(f"Warning: Could not enumerate audio devices: {e}", file=__import__('sys').stderr)
+                # Fallback to a single default device
+                self.audio_devices = [{'index': None, 'name': 'Default', 'hostapi': 'Unknown'}]
+        else:
+            # Fallback if sounddevice not available
+            self.audio_devices = [{'index': None, 'name': 'Default (sounddevice not installed)', 'hostapi': 'Unknown'}]
+    
+    def get_selected_audio_device(self) -> Optional[Dict]:
+        """Get the currently selected audio device."""
+        if self.audio_devices and 0 <= self.selected_audio_device_idx < len(self.audio_devices):
+            return self.audio_devices[self.selected_audio_device_idx]
+        return None
             
     def handle_event(self, event) -> None:
         """Handle pygame events for UI interactions."""
@@ -36,21 +82,62 @@ class UI:
         if event.type == pygame.MOUSEBUTTONDOWN:
             mouse_x, mouse_y = event.pos
             
-            # Panel position (right side)
+            # Dropdowns are now in the left pane (game area) at the top
             game_area_width = 800
-            panel_x = game_area_width + 20
-            panel_y = 20
-            dropdown_x = panel_x + 10
-            dropdown_y = panel_y + 40
-            dropdown_width = 200
+            
+            # Audio device dropdown (left side, top of game area)
+            audio_device_dropdown_x = 10
+            audio_device_dropdown_y = 10
+            audio_device_dropdown_width = 160
+            audio_device_dropdown_height = 30
+            
+            # Speaker dropdown (right side, next to audio device dropdown, top of game area)
+            dropdown_x = 180  # Positioned next to audio device dropdown
+            dropdown_y = 10   # Same Y position as audio device dropdown
+            dropdown_width = 160
             dropdown_height = 30
             
-            # Check if clicking on dropdown button
-            if (dropdown_x <= mouse_x <= dropdown_x + dropdown_width and 
+            # Check if clicking on audio device dropdown button
+            if (audio_device_dropdown_x <= mouse_x <= audio_device_dropdown_x + audio_device_dropdown_width and 
+                audio_device_dropdown_y <= mouse_y <= audio_device_dropdown_y + audio_device_dropdown_height):
+                self.audio_device_dropdown_open = not self.audio_device_dropdown_open
+                # Close speaker dropdown if opening audio device dropdown
+                if self.audio_device_dropdown_open:
+                    self.dropdown_open = False
+            # Check if clicking on audio device dropdown item
+            if self.audio_device_dropdown_open:
+                item_y = audio_device_dropdown_y + audio_device_dropdown_height + 2
+                max_item_y = item_y + len(self.audio_devices) * 25
+                clicked_item = False
+                
+                # Check if clicking within dropdown menu area
+                if (audio_device_dropdown_x <= mouse_x <= audio_device_dropdown_x + audio_device_dropdown_width and
+                    item_y <= mouse_y <= max_item_y):
+                    for i, device in enumerate(self.audio_devices):
+                        item_start_y = audio_device_dropdown_y + audio_device_dropdown_height + 2 + (i * 25)
+                        item_end_y = item_start_y + 25
+                        if item_start_y <= mouse_y <= item_end_y:
+                            self.selected_audio_device_idx = i
+                            clicked_item = True
+                            break
+                
+                # Close dropdown if clicked on an item or outside
+                if clicked_item:
+                    self.audio_device_dropdown_open = False
+                elif not (audio_device_dropdown_x <= mouse_x <= audio_device_dropdown_x + audio_device_dropdown_width and
+                         audio_device_dropdown_y <= mouse_y <= max_item_y + len(self.audio_devices) * 25):
+                    # Clicked outside dropdown area
+                    self.audio_device_dropdown_open = False
+            
+            # Check if clicking on speaker dropdown button
+            elif (dropdown_x <= mouse_x <= dropdown_x + dropdown_width and 
                 dropdown_y <= mouse_y <= dropdown_y + dropdown_height):
                 self.dropdown_open = not self.dropdown_open
-            # Check if clicking on dropdown item
-            elif self.dropdown_open:
+                # Close audio device dropdown if opening speaker dropdown
+                if self.dropdown_open:
+                    self.audio_device_dropdown_open = False
+            # Check if clicking on speaker dropdown item
+            if self.dropdown_open:
                 item_y = dropdown_y + dropdown_height + 2
                 max_item_y = item_y + len(self.speaker_names) * 25
                 clicked_item = False
@@ -59,21 +146,26 @@ class UI:
                 if (dropdown_x <= mouse_x <= dropdown_x + dropdown_width and
                     item_y <= mouse_y <= max_item_y):
                     for i, name in enumerate(self.speaker_names):
-                        if item_y <= mouse_y <= item_y + 25:
+                        item_start_y = dropdown_y + dropdown_height + 2 + (i * 25)
+                        item_end_y = item_start_y + 25
+                        if item_start_y <= mouse_y <= item_end_y:
                             self.selected_speaker_idx = i
                             clicked_item = True
                             break
-                        item_y += 25
                 
                 # Close dropdown if clicked on an item or outside
-                if clicked_item or not (dropdown_x <= mouse_x <= dropdown_x + dropdown_width and
-                                       dropdown_y <= mouse_y <= max_item_y):
+                if clicked_item:
+                    self.dropdown_open = False
+                elif not (dropdown_x <= mouse_x <= dropdown_x + dropdown_width and
+                         dropdown_y <= mouse_y <= max_item_y + len(self.speaker_names) * 25):
+                    # Clicked outside dropdown area
                     self.dropdown_open = False
             
     def render_frame(self, listener_pos: np.ndarray, listener_yaw: float,
                     speakers: list, forward: np.ndarray,
                     spatial_params: Optional[Dict] = None,
-                    selected_gain: float = 0.0) -> None:
+                    selected_gain: float = 0.0,
+                    audio_sources: Optional[list] = None) -> None:
         """
         Render one frame of the UI.
         
@@ -84,6 +176,7 @@ class UI:
             forward: Forward direction vector
             spatial_params: Dictionary with 'azimuth', 'elevation', 'distance' for selected speaker
             selected_gain: Current gain value for selected speaker
+            audio_sources: Optional list of AudioSource objects for calculating left/right levels
         """
         if self.headless or self.screen is None:
             return
@@ -97,17 +190,20 @@ class UI:
         # Main game area (left side)
         game_area_width = 800
         
-        # Render 3D scene (fills entire game area)
+        # Render 3D scene first (fills game area, but we'll reserve space at top for dropdowns)
         self._render_3d_scene(listener_pos, listener_yaw, speakers, forward)
         
-        # HUD text
+        # Render dropdowns at top of game area (AFTER 3D scene so they appear on top)
+        self._render_dropdowns_at_top()
+        
+        # HUD text (moved down to make room for dropdowns)
         hrtf_status = 'ON' if os.environ.get('AL_SOFT_HRTF') == '1' else 'auto'
         pos_text = f"Pos: ({listener_pos[0]:.1f}, {listener_pos[2]:.1f})  " \
                   f"Yaw: {listener_yaw % 360:6.1f}°   HRTF: {hrtf_status}"
-        self.screen.blit(self.font.render(pos_text, True, (220, 220, 230)), (12, 12))
+        self.screen.blit(self.font.render(pos_text, True, (220, 220, 230)), (12, 50))
         
         controls_text = "WASD/Arrows move, Q/E or ←/→ rotate, ESC to quit"
-        self.screen.blit(self.font.render(controls_text, True, (180, 180, 190)), (12, 34))
+        self.screen.blit(self.font.render(controls_text, True, (180, 180, 190)), (12, 72))
         
         # Draw divider line
         pygame.draw.line(self.screen, (60, 60, 70), (game_area_width, 0), (game_area_width, 600), 2)
@@ -128,41 +224,8 @@ class UI:
         title_text = self.font.render("Spatial Audio Monitor", True, (220, 220, 230))
         self.screen.blit(title_text, (panel_x + 10, panel_y + 10))
         
-        # Speaker dropdown
-        dropdown_x = panel_x + 10
-        dropdown_y = panel_y + 40
-        dropdown_width = 200
-        dropdown_height = 30
-        
-        # Dropdown button
-        pygame.draw.rect(self.screen, (40, 44, 48), 
-                        (dropdown_x, dropdown_y, dropdown_width, dropdown_height))
-        pygame.draw.rect(self.screen, (80, 82, 86), 
-                        (dropdown_x, dropdown_y, dropdown_width, dropdown_height), 1)
-        
-        selected_name = self.speaker_names[self.selected_speaker_idx] if self.speaker_names else "None"
-        name_text = self.font_small.render(selected_name, True, (220, 220, 230))
-        self.screen.blit(name_text, (dropdown_x + 5, dropdown_y + 8))
-        
-        # Dropdown arrow
-        arrow_x = dropdown_x + dropdown_width - 20
-        arrow_y = dropdown_y + 15
-        pygame.draw.polygon(self.screen, (180, 180, 190), 
-                           [(arrow_x, arrow_y), (arrow_x + 10, arrow_y), (arrow_x + 5, arrow_y + 5)])
-        
-        # Dropdown list
-        if self.dropdown_open and self.speaker_names:
-            list_y = dropdown_y + dropdown_height + 2
-            for i, name in enumerate(self.speaker_names):
-                item_height = 25
-                color = (50, 52, 56) if i == self.selected_speaker_idx else (40, 42, 46)
-                pygame.draw.rect(self.screen, color, 
-                               (dropdown_x, list_y, dropdown_width, item_height))
-                pygame.draw.rect(self.screen, (60, 62, 66), 
-                               (dropdown_x, list_y, dropdown_width, item_height), 1)
-                item_text = self.font_small.render(name, True, (220, 220, 230))
-                self.screen.blit(item_text, (dropdown_x + 5, list_y + 6))
-                list_y += item_height
+        # Note: Dropdowns are now rendered in _render_dropdowns_at_top() at top of game area
+        # Start spatial visualization below where dropdowns used to be
         
         # Spatial visualization circle
         viz_center_x = panel_x + panel_width // 2
@@ -268,6 +331,10 @@ class UI:
         pygame.draw.rect(self.screen, (80, 82, 86), 
                         (bar_x, bar_y, bar_width, bar_height), 1)
         
+        # Left/Right Audio Level Visualization
+        self._render_left_right_levels(panel_x, panel_y, panel_width, audio_sources, 
+                                       listener_pos, listener_yaw, forward)
+        
     def _project_3d_to_2d(self, point_3d: np.ndarray, camera_pos: np.ndarray, 
                          camera_yaw: float, fov: float = 70.0, 
                          target_pos: Optional[np.ndarray] = None) -> Optional[tuple[int, int, float]]:
@@ -323,6 +390,295 @@ class UI:
         
         return (screen_x, screen_y, cam_z)
     
+    def _render_dropdowns_at_top(self) -> None:
+        """Render the audio device and speaker dropdowns at the top of the game area."""
+        # Audio device dropdown (left side, top of game area)
+        audio_device_dropdown_x = 10
+        audio_device_dropdown_y = 10
+        audio_device_dropdown_width = 160
+        audio_device_dropdown_height = 30
+        
+        # Speaker dropdown (right side, next to audio device dropdown, top of game area)
+        dropdown_x = 180  # Positioned next to audio device dropdown
+        dropdown_y = 10   # Same Y position as audio device dropdown
+        dropdown_width = 160
+        dropdown_height = 30
+        
+        # Draw semi-transparent background for dropdown area to make them stand out
+        # This ensures they're visible over the 3D scene
+        dropdown_area_height = 50  # Height for labels + dropdowns
+        dropdown_area_width = dropdown_x + dropdown_width + 10  # Width covering both dropdowns
+        background_surface = pygame.Surface((dropdown_area_width, dropdown_area_height))
+        background_surface.set_alpha(230)  # Semi-transparent
+        background_surface.fill((20, 22, 26))  # Dark background
+        self.screen.blit(background_surface, (0, 0))
+        
+        # Audio device label
+        device_label = self.font_small.render("Audio Output:", True, (180, 180, 190))
+        self.screen.blit(device_label, (audio_device_dropdown_x, audio_device_dropdown_y - 18))
+        
+        # Audio device dropdown button
+        pygame.draw.rect(self.screen, (40, 44, 48), 
+                        (audio_device_dropdown_x, audio_device_dropdown_y, audio_device_dropdown_width, audio_device_dropdown_height))
+        pygame.draw.rect(self.screen, (80, 82, 86), 
+                        (audio_device_dropdown_x, audio_device_dropdown_y, audio_device_dropdown_width, audio_device_dropdown_height), 1)
+        
+        selected_device = self.audio_devices[self.selected_audio_device_idx] if self.audio_devices else None
+        device_name = selected_device['name'] if selected_device else "No devices"
+        # Truncate long device names
+        if len(device_name) > 20:
+            device_name = device_name[:17] + "..."
+        device_text = self.font_small.render(device_name, True, (220, 220, 230))
+        self.screen.blit(device_text, (audio_device_dropdown_x + 5, audio_device_dropdown_y + 8))
+        
+        # Audio device dropdown arrow
+        arrow_x = audio_device_dropdown_x + audio_device_dropdown_width - 20
+        arrow_y = audio_device_dropdown_y + 15
+        pygame.draw.polygon(self.screen, (180, 180, 190), 
+                           [(arrow_x, arrow_y), (arrow_x + 10, arrow_y), (arrow_x + 5, arrow_y + 5)])
+        
+        # Audio device dropdown list
+        if self.audio_device_dropdown_open and self.audio_devices:
+            list_y = audio_device_dropdown_y + audio_device_dropdown_height + 2
+            for i, device in enumerate(self.audio_devices):
+                item_height = 25
+                color = (50, 52, 56) if i == self.selected_audio_device_idx else (40, 42, 46)
+                pygame.draw.rect(self.screen, color, 
+                               (audio_device_dropdown_x, list_y, audio_device_dropdown_width, item_height))
+                
+                # Truncate device name for display
+                display_name = device['name']
+                if len(display_name) > 20:
+                    display_name = display_name[:17] + "..."
+                item_text = self.font_small.render(display_name, True, (220, 220, 230))
+                self.screen.blit(item_text, (audio_device_dropdown_x + 5, list_y + 5))
+                list_y += item_height
+        
+        # Speaker label
+        speaker_label = self.font_small.render("Monitor Speaker:", True, (180, 180, 190))
+        self.screen.blit(speaker_label, (dropdown_x, dropdown_y - 18))
+        
+        # Dropdown button
+        pygame.draw.rect(self.screen, (40, 44, 48), 
+                        (dropdown_x, dropdown_y, dropdown_width, dropdown_height))
+        pygame.draw.rect(self.screen, (80, 82, 86), 
+                        (dropdown_x, dropdown_y, dropdown_width, dropdown_height), 1)
+        
+        selected_name = self.speaker_names[self.selected_speaker_idx] if self.speaker_names else "None"
+        # Truncate long names
+        if len(selected_name) > 20:
+            selected_name = selected_name[:17] + "..."
+        name_text = self.font_small.render(selected_name, True, (220, 220, 230))
+        self.screen.blit(name_text, (dropdown_x + 5, dropdown_y + 8))
+        
+        # Dropdown arrow
+        arrow_x = dropdown_x + dropdown_width - 20
+        arrow_y = dropdown_y + 15
+        pygame.draw.polygon(self.screen, (180, 180, 190), 
+                           [(arrow_x, arrow_y), (arrow_x + 10, arrow_y), (arrow_x + 5, arrow_y + 5)])
+        
+        # Dropdown list
+        if self.dropdown_open and self.speaker_names:
+            list_y = dropdown_y + dropdown_height + 2
+            for i, name in enumerate(self.speaker_names):
+                item_height = 25
+                color = (50, 52, 56) if i == self.selected_speaker_idx else (40, 42, 46)
+                pygame.draw.rect(self.screen, color, 
+                               (dropdown_x, list_y, dropdown_width, item_height))
+                
+                # Truncate name for display
+                display_name = name
+                if len(display_name) > 20:
+                    display_name = display_name[:17] + "..."
+                item_text = self.font_small.render(display_name, True, (220, 220, 230))
+                self.screen.blit(item_text, (dropdown_x + 5, list_y + 5))
+                list_y += item_height
+    
+    def _calculate_left_right_levels(self, audio_sources: list, 
+                                     listener_pos: np.ndarray, 
+                                     listener_yaw: float,
+                                     forward: np.ndarray) -> tuple[float, float]:
+        """
+        Calculate expected left/right audio levels from all sources.
+        
+        This simulates how OpenAL's HRTF would pan sounds based on source positions.
+        Sources on the left pan to left ear, sources on the right pan to right ear.
+        
+        Args:
+            audio_sources: List of AudioSource objects
+            listener_pos: Listener position [x, y, z]
+            listener_yaw: Listener yaw in degrees
+            forward: Forward direction vector
+            
+        Returns:
+            Tuple of (left_level, right_level) in range [0.0, 1.0]
+        """
+        if not audio_sources:
+            return (0.0, 0.0)
+        
+        from mix.spatial import calculate_spatial_params
+        
+        total_left = 0.0
+        total_right = 0.0
+        
+        for source in audio_sources:
+            # Calculate spatial parameters for this source
+            spatial = calculate_spatial_params(
+                source.position,
+                listener_pos,
+                listener_yaw
+            )
+            
+            azimuth_deg = spatial['azimuth']
+            azimuth_rad = math.radians(azimuth_deg)
+            
+            # Calculate panning based on azimuth
+            # -90° (left) = full left, 0° (front) = center, +90° (right) = full right
+            # Use cosine panning law for smooth transition
+            # Normalize azimuth to [-90, 90] for panning calculation
+            normalized_azimuth = max(-90.0, min(90.0, azimuth_deg))
+            pan_rad = math.radians(normalized_azimuth)
+            
+            # Cosine panning: map azimuth from [-90°, +90°] to [0, 1] where 0 = left, 1 = right
+            # Then apply cosine panning: left = cos(pan * π/2), right = sin(pan * π/2)
+            pan_normalized = (normalized_azimuth + 90.0) / 180.0  # Map to [0, 1]
+            pan_rad_normalized = pan_normalized * math.pi / 2  # Map to [0, π/2]
+            
+            # Cosine panning: left = cos(pan), right = sin(pan)
+            # This gives: -90° (left) = (1, 0), 0° (center) = (0.707, 0.707), +90° (right) = (0, 1)
+            left_gain = math.cos(pan_rad_normalized)
+            right_gain = math.sin(pan_rad_normalized)
+            
+            # Normalize to ensure total power (constant power panning)
+            pan_norm = math.sqrt(left_gain**2 + right_gain**2)
+            if pan_norm > 0:
+                left_gain /= pan_norm
+                right_gain /= pan_norm
+            
+            # Clamp to [0, 1]
+            left_gain = max(0.0, min(1.0, left_gain))
+            right_gain = max(0.0, min(1.0, right_gain))
+            
+            # Weight by source gain (current gain, which includes distance attenuation)
+            source_gain = source.current_gain
+            
+            # Accumulate weighted levels
+            total_left += left_gain * source_gain
+            total_right += right_gain * source_gain
+        
+        # Normalize to [0, 1] range (clamp to prevent clipping visualization)
+        max_level = max(total_left, total_right, 1.0)
+        left_level = min(1.0, total_left / max_level) if max_level > 0 else 0.0
+        right_level = min(1.0, total_right / max_level) if max_level > 0 else 0.0
+        
+        return (left_level, right_level)
+    
+    def _render_left_right_levels(self, panel_x: int, panel_y: int, panel_width: int,
+                                  audio_sources: Optional[list],
+                                  listener_pos: np.ndarray,
+                                  listener_yaw: float,
+                                  forward: np.ndarray) -> None:
+        """
+        Render left/right audio level meters.
+        
+        Args:
+            panel_x, panel_y: Panel position
+            panel_width: Panel width
+            audio_sources: List of AudioSource objects
+            listener_pos: Listener position
+            listener_yaw: Listener yaw in degrees
+            forward: Forward direction vector
+        """
+        if not audio_sources:
+            return
+        
+        # Calculate left/right levels
+        left_level, right_level = self._calculate_left_right_levels(
+            audio_sources, listener_pos, listener_yaw, forward
+        )
+        
+        # Position below gain bar
+        meters_y = panel_y + 500
+        meters_width = panel_width - 40
+        meters_height = 60
+        meters_spacing = 10
+        
+        # Label
+        label_text = self.font_small.render("Audio Output Levels", True, (220, 220, 230))
+        self.screen.blit(label_text, (panel_x + 10, meters_y))
+        
+        # Left meter
+        left_meter_x = panel_x + 10
+        left_meter_y = meters_y + 25
+        left_meter_width = (meters_width - meters_spacing) // 2
+        left_meter_height = 25
+        
+        # Left meter background
+        pygame.draw.rect(self.screen, (30, 30, 35), 
+                        (left_meter_x, left_meter_y, left_meter_width, left_meter_height))
+        
+        # Left meter fill
+        left_fill_width = int(left_meter_width * left_level)
+        if left_fill_width > 0:
+            # Color gradient: green at low, yellow at mid, red at high
+            if left_level < 0.5:
+                left_color = (0, int(255 * left_level * 2), 0)  # Green
+            elif left_level < 0.8:
+                left_color = (255, 255, 0)  # Yellow
+            else:
+                left_color = (255, int(255 * (1.0 - (left_level - 0.8) / 0.2)), 0)  # Yellow to red
+            pygame.draw.rect(self.screen, left_color, 
+                           (left_meter_x, left_meter_y, left_fill_width, left_meter_height))
+        
+        # Left meter border
+        pygame.draw.rect(self.screen, (80, 82, 86), 
+                        (left_meter_x, left_meter_y, left_meter_width, left_meter_height), 1)
+        
+        # Left label
+        left_label = self.font_small.render("L", True, (180, 180, 190))
+        self.screen.blit(left_label, (left_meter_x + 5, left_meter_y + 5))
+        
+        # Left level text
+        left_level_text = f"{left_level * 100:.0f}%"
+        left_level_surf = self.font_small.render(left_level_text, True, (220, 220, 230))
+        self.screen.blit(left_level_surf, (left_meter_x + left_meter_width - 40, left_meter_y + 5))
+        
+        # Right meter
+        right_meter_x = left_meter_x + left_meter_width + meters_spacing
+        right_meter_y = left_meter_y
+        right_meter_width = (meters_width - meters_spacing) // 2
+        right_meter_height = left_meter_height
+        
+        # Right meter background
+        pygame.draw.rect(self.screen, (30, 30, 35), 
+                        (right_meter_x, right_meter_y, right_meter_width, right_meter_height))
+        
+        # Right meter fill
+        right_fill_width = int(right_meter_width * right_level)
+        if right_fill_width > 0:
+            # Color gradient: green at low, yellow at mid, red at high
+            if right_level < 0.5:
+                right_color = (0, int(255 * right_level * 2), 0)  # Green
+            elif right_level < 0.8:
+                right_color = (255, 255, 0)  # Yellow
+            else:
+                right_color = (255, int(255 * (1.0 - (right_level - 0.8) / 0.2)), 0)  # Yellow to red
+            pygame.draw.rect(self.screen, right_color, 
+                           (right_meter_x, right_meter_y, right_fill_width, right_meter_height))
+        
+        # Right meter border
+        pygame.draw.rect(self.screen, (80, 82, 86), 
+                        (right_meter_x, right_meter_y, right_meter_width, right_meter_height), 1)
+        
+        # Right label
+        right_label = self.font_small.render("R", True, (180, 180, 190))
+        self.screen.blit(right_label, (right_meter_x + 5, right_meter_y + 5))
+        
+        # Right level text
+        right_level_text = f"{right_level * 100:.0f}%"
+        right_level_surf = self.font_small.render(right_level_text, True, (220, 220, 230))
+        self.screen.blit(right_level_surf, (right_meter_x + right_meter_width - 40, right_meter_y + 5))
+    
     def _render_3d_scene(self, listener_pos: np.ndarray, listener_yaw: float,
                         speakers: list, forward: np.ndarray) -> None:
         """Render 3D scene from first-person perspective."""
@@ -354,9 +710,14 @@ class UI:
             # Default to middle of screen for horizontal view at 1m height
             horizon_y = screen_height * 0.5
         
-        # Draw sky (everything above horizon) - clipped to game area
+        # Reserve top area for dropdowns (50 pixels from top)
+        dropdown_area_height = 50
+        
+        # Draw sky (everything above horizon) - clipped to game area, but skip dropdown area
         sky_color = (135, 206, 235)
-        pygame.draw.rect(self.screen, sky_color, (0, 0, game_area_width, int(horizon_y)))
+        # Draw sky in two parts: below dropdown area and above
+        if int(horizon_y) > dropdown_area_height:
+            pygame.draw.rect(self.screen, sky_color, (0, dropdown_area_height, game_area_width, int(horizon_y) - dropdown_area_height))
         
         # Draw ground plane with perspective - clipped to game area
         ground_color = (200, 200, 200)

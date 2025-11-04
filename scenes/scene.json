@@ -6,56 +6,56 @@
   "speakers": [
     {
       "name": "speaker1",
-      "file": "stems/whitenoise.wav",
+      "file": "stems/10_minute_white_noise_loop.wav",
       "pos": [-6, 1.6, 8],
       "gain": 1.0,
       "group": "rhythm"
     },
     {
       "name": "speaker2",
-      "file": "stems/whitenoise.wav",
+      "file": "stems/10_minute_white_noise_loop.wav",
       "pos": [-2, 1.6, 10],
       "gain": 1.0,
       "group": "rhythm"
     },
     {
       "name": "speaker3",
-      "file": "stems/whitenoise.wav",
+      "file": "stems/10_minute_white_noise_loop.wav",
       "pos": [2, 1.6, 12],
       "gain": 1.0,
       "group": "melody"
     },
     {
       "name": "speaker4",
-      "file": "stems/whitenoise.wav",
+      "file": "stems/10_minute_white_noise_loop.wav",
       "pos": [6, 1.6, 14],
       "gain": 1.0,
       "group": "melody"
     },
     {
       "name": "speaker5",
-      "file": "stems/whitenoise.wav",
+      "file": "stems/10_minute_white_noise_loop.wav",
       "pos": [6, 1.6, 8],
       "gain": 1.0,
       "group": "vocal"
     },
     {
       "name": "speaker6",
-      "file": "stems/whitenoise.wav",
+      "file": "stems/10_minute_white_noise_loop.wav",
       "pos": [2, 1.6, 10],
       "gain": 1.0,
       "group": "vocal"
     },
     {
       "name": "speaker7",
-      "file": "stems/whitenoise.wav",
+      "file": "stems/10_minute_white_noise_loop.wav",
       "pos": [-2, 1.6, 12],
       "gain": 1.0,
       "group": "rhythm"
     },
     {
       "name": "speaker8",
-      "file": "stems/whitenoise.wav",
+      "file": "stems/10_minute_white_noise_loop.wav",
       "pos": [-6, 1.6, 14],
       "gain": 1.0,
       "group": "melody"

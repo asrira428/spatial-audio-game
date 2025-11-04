@@ -49,14 +49,31 @@ class DefaultDistanceModel(DistanceModel):
     - Inverse-square-ish rolloff for d >= 0.5m
     """
     
-    def __init__(self, near_field_m: float = 0.5, rolloff_factor: float = 1.5):
+    def __init__(self, near_field_m: float = 1.0, rolloff_factor: float = 2.5):
+        """
+        Initialize distance model.
+        
+        Args:
+            near_field_m: Distance in meters where full gain is applied (default: 1.0m)
+            rolloff_factor: Controls how quickly gain drops with distance (default: 2.5)
+                           Higher values = louder at distance, slower falloff
+        """
         self.near_field_m = near_field_m
         self.rolloff_factor = rolloff_factor
         
     def __call__(self, distance_m: float) -> float:
+        """
+        Calculate gain based on distance.
+        - Full gain (1.0) when very close (< near_field_m)
+        - Smooth rolloff as distance increases
+        - Gain increases as distance decreases (you get closer)
+        """
         if distance_m < self.near_field_m:
             return 1.0
-        return float(np.clip(self.rolloff_factor / (distance_m + 0.5), 0.0, 1.0))
+        # Inverse distance model: gain increases as distance decreases
+        # rolloff_factor controls how quickly gain drops with distance
+        gain = self.rolloff_factor / (distance_m + 0.5)
+        return float(np.clip(gain, 0.0, 1.0))
 
 
 class InverseSquareDistanceModel(DistanceModel):

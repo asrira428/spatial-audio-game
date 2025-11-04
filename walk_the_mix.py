@@ -99,7 +99,11 @@ Examples:
         return 1
     
     # Initialize pygame (for input even in headless mode)
+    # IMPORTANT: Don't initialize pygame mixer - it conflicts with OpenAL
     pygame.init()
+    # Disable pygame mixer to prevent conflicts with OpenAL
+    if pygame.mixer.get_init() is not None:
+        pygame.mixer.quit()
     
     # Initialize UI (wider to accommodate spatial panel)
     ui = UI(width=1200, height=600, headless=args.no_ui)
@@ -111,6 +115,16 @@ Examples:
         rolloff_factor=scene.audio.rolloff_factor,
         max_distance=scene.audio.max_distance
     )
+    
+    # Initialize player state (needed for initial listener position)
+    player_pos = np.array(scene.listener.start_pos, dtype=np.float32)
+    player_yaw = scene.listener.start_yaw_deg
+    
+    # Set initial listener position BEFORE loading sources
+    # This ensures sources calculate correct initial gain
+    from mix.spatial import yaw_to_forward_right
+    forward, right = yaw_to_forward_right(player_yaw)
+    audio_manager.update_listener(player_pos, player_yaw, forward)
     
     # Load audio sources
     scene_dir = os.path.dirname(os.path.abspath(args.scene))
@@ -125,15 +139,24 @@ Examples:
             continue
             
         try:
-            audio_manager.add_source(
+            audio_source = audio_manager.add_source(
                 name=speaker.name,
                 file_path=file_path,
                 position=np.array(speaker.pos, dtype=np.float32),
                 gain=speaker.gain,
                 group=speaker.group
             )
+            # Verify source is playing
+            from openal.al import AL_PLAYING
+            state = audio_source.source.get_state()
+            if state == AL_PLAYING:
+                print(f"✓ {speaker.name}: Playing successfully", file=sys.stderr)
+            else:
+                print(f"⚠ {speaker.name}: State is {state} (expected {AL_PLAYING})", file=sys.stderr)
         except Exception as e:
             print(f"Error loading audio for {speaker.name}: {e}", file=sys.stderr)
+            import traceback
+            traceback.print_exc()
             continue
     
     if len(audio_manager.sources) == 0:
@@ -145,12 +168,14 @@ Examples:
     # Initialize distance model
     distance_model = DefaultDistanceModel()
     
+    # IMPORTANT: Update source gains immediately after loading all sources
+    # This ensures sources have correct gain values from the start
+    audio_manager.update_source_gains(distance_model)
+    
     # Initialize control handler
     controls = ControlHandler()
     
-    # Initialize player state
-    player_pos = np.array(scene.listener.start_pos, dtype=np.float32)
-    player_yaw = scene.listener.start_yaw_deg
+    # Player state already initialized above (before loading sources)
     
     # Clock for FPS
     clock = pygame.time.Clock()
@@ -200,7 +225,7 @@ Examples:
             speaker_data = [{"name": s.name, "pos": s.position, "gain": s.gain} 
                           for s in audio_manager.sources]
             ui.render_frame(player_pos, player_yaw, speaker_data, forward,
-                          spatial_params, selected_gain)
+                          spatial_params, selected_gain, audio_sources=audio_manager.sources)
             ui.flip()
             
             # Cap frame rate
